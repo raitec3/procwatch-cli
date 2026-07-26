@@ -1,0 +1,6 @@
+[project]
+name = "procwatch-cli"
+version = "0.1.0"
+description = "Watch a PID file and restart a command when the process disappears."
+requires-python = ">=3.10"
+authors = [{ name = "Noah Bishop" }]
