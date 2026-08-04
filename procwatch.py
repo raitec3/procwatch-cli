@@ -1,9 +1,16 @@
-"""Watch a PID file and restart a command when the process disappears."""
+"""Watch a PID file and restart a command when the process disappears.
+
+The watch loop keeps its side effects injectable so the restart policy can be
+exercised in tests without spawning real processes.
+"""
 
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import subprocess
+import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -99,3 +106,70 @@ def watch(
         if once:
             return session
         sleep(interval)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser used by the command line entry point."""
+    parser = argparse.ArgumentParser(
+        prog="procwatch",
+        description="Restart a command when the process in a PID file vanishes.",
+    )
+    sub = parser.add_subparsers(dest="command_name", required=True)
+
+    run = sub.add_parser("run", help="watch a PID file and relaunch on exit")
+    run.add_argument("pidfile", help="path to the PID file to watch")
+    run.add_argument(
+        "--restart",
+        nargs=argparse.REMAINDER,
+        required=True,
+        metavar="CMD",
+        help="command to run after the watched process disappears",
+    )
+    run.add_argument(
+        "--interval",
+        type=float,
+        default=DEFAULT_INTERVAL,
+        help="seconds between checks (default: %(default)s)",
+    )
+    run.add_argument(
+        "--max-restarts",
+        type=int,
+        default=0,
+        help="stop after this many restarts; 0 means unlimited",
+    )
+    run.add_argument("--once", action="store_true", help="check a single time")
+    run.add_argument("--json", action="store_true", help="print events as JSON")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the command line interface and return a process exit code."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.interval <= 0:
+        parser.error("--interval must be positive")
+    if args.max_restarts < 0:
+        parser.error("--max-restarts must not be negative")
+
+    try:
+        state = watch(
+            args.pidfile,
+            args.restart,
+            interval=args.interval,
+            max_restarts=args.max_restarts,
+            once=args.once,
+        )
+    except KeyboardInterrupt:
+        return 130
+
+    if args.json:
+        print(json.dumps(state.events, indent=2))
+    else:
+        print(f"restarts: {state.restarts}")
+        for event in state.events:
+            print(f"{event['kind']}: {event['detail']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
